@@ -1,14 +1,18 @@
 namespace PlayWithSQLITE;
 
+using SQLite;
+using System.Net.NetworkInformation;
+
 /// <summary>
 /// מחלקה סטטית לריכוז קבועי ההגדרה של מסד הנתונים (מיקום הקובץ והרשאות הפתיחה).
 /// ראו מדריך 02: מחלקת Constants, הבנת IDatabaseService ומימוש CRUD.
 /// </summary>
 public static class Constants
 {
-    // 💡 שלב 2 - שם קובץ מסד הנתונים:
-    // הגדירו כאן קבוע (const string) בשם DatabaseFilename עבור שם קובץ ה-SQLite (למשל "SchoolLms.db3").
+    public const string DatabaseFilename = "SchoolLms.db3";
+    public const SQLiteOpenFlags Flags = SQLiteOpenFlags.ReadWrite | SQLiteOpenFlags.Create | SQLiteOpenFlags.SharedCache;
 
+    public static string DatabasePath => Path.Combine(FileSystem.AppDataDirectory, DatabaseFilename);
     // 💡 שלב 2 - הרשאות ודגלי פתיחה (SQLiteOpenFlags):
     // לאחר שהתקנתם את חבילת sqlite-net-pcl (בשלב 1), הוסיפו בראש הקובץ using למרחב השמות של SQLite.
     // הגדירו כאן קבוע בשם Flags (מטיפוס SQLiteOpenFlags) שמשלב בעזרת אופרטור Bitwise OR (|) שלושה דגלים:

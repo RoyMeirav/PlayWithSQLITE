@@ -1,5 +1,8 @@
+using Microsoft.Maui.Platform;
 using PlayWithSQLITE.Models;
 using PlayWithSQLITE.Models.DTOs;
+using SQLite;
+using SQLiteNetExtensionsAsync.Extensions;
 
 namespace PlayWithSQLITE.Services;
 
@@ -25,15 +28,12 @@ namespace PlayWithSQLITE.Services;
 /// </summary>
 public class DatabaseService : IDatabaseService
 {
-    // 💡 שלב 2: לאחר התקנת החבילות, אילו using directives יש להוסיף בראש הקובץ?
-    // הגדירו כאן שדה פרטי עבור אובייקט החיבור האסינכרוני של sqlite-net-pcl (למשל _database).
-
+    private SQLiteAsyncConnection? _database;
     private readonly string _dbPath;
 
     public DatabaseService()
     {
-        // 💡 שלב 2: לאחר שתשלימו את מחלקת Constants, החליפו את השורה הזו כך שתשתמש ב-Constants.DatabasePath!
-        _dbPath = Path.Combine(FileSystem.AppDataDirectory, "SchoolLms.db3");
+        _dbPath = Constants.DatabasePath;
     }
 
     // בנאי נוסף להזרקת נתיב מותאם — משמש את בדיקות היחידה (xUnit v3) לעבודה מול קובץ זמני מבודד
@@ -48,28 +48,80 @@ public class DatabaseService : IDatabaseService
 
     private async Task InitDBAsync()
     {
-        // 💡 אתחול פנימי אוטומטי (שלב 2):
-        // אתחול המסד הוא אחריות פנימית של השירות בלבד — ה-ViewModels לעולם לא קוראים למתודה זו ישירות!
-        // 1. מניעת אתחול כפול: אם החיבור כבר פתוח (_database != null), חזרו מיד.
-        // 2. פתיחת החיבור: אתחלו את החיבור האסינכרוני בעזרת _dbPath ו-Constants.Flags.
-        // 3. יצירת הטבלאות: צרו באופן אידמפוטנטי את 4 הטבלאות (Teacher, Course, Student, Enrollment).
-        // 4. קראו ל-await InitDBAsync() בתחילת כל פעולת CRUD / שאילתה בשירות!
-        await Task.CompletedTask;
+        if (_database != null)
+        {
+            return;
+        }
+
+        _database = new SQLiteAsyncConnection(_dbPath, Constants.Flags);
+
+        await _database.CreateTableAsync<Teacher>();
+        await _database.CreateTableAsync<Course>();
+        await _database.CreateTableAsync<Student>();
+        await _database.CreateTableAsync<Enrollment>();
     }
 
     public async Task ClearAllDataAsync()
     {
-        // 💡 ניקוי נתונים (שלב 2):
-        // באיזו מתודה מוחקים את כל הרשומות מטבלה? ומדוע חשוב למחוק תחילה את Enrollments ורק בסוף את Teachers?
-        await Task.CompletedTask;
+        await InitDBAsync();
+        await _database!.DeleteAllAsync<Enrollment>();
+        await _database!.DeleteAllAsync<Course>();
+        await _database!.DeleteAllAsync<Student>();
+        await _database!.DeleteAllAsync<Teacher>();
     }
 
     public async Task SeedSampleDataAsync()
     {
-        // 💡 זריעת נתוני הדגמה (שלב 2 ושלב 3):
-        // 1. כיצד נבדוק שהמסד עדיין ריק כדי לא לשכפל נתונים בכל הפעלה?
-        // 2. הוסיפו מורים, קורסים (עם TeacherId), תלמידים ורישומים (Enrollments) עם ציונים.
-        await Task.CompletedTask;
+        await InitDBAsync();
+
+        var teacherCount = await _database!.Table<Teacher>().CountAsync();
+        if (teacherCount > 0) return;
+
+        var teacher1 = new Teacher { FullName = "ישראל ישראלי", Email = "israel@school.org", Department = "מדעי המחשב" };
+        var teacher2 = new Teacher { FullName = "שרה לוי", Email = "sara@school.org", Department = "מתמטיקה" };
+        var teacher3 = new Teacher { FullName = "דוד כהן", Email = "david@school.org", Department = "פיזיקה" };
+
+        await _database.InsertAsync(teacher1);
+        await _database.InsertAsync(teacher2);
+        await _database.InsertAsync(teacher3);
+
+        var course1 = new Course { Title = "תכנות ב-C# ופיתוח אפליקציות מובייל חוצות פלטפורמות - MAUI", Credits = 5, Description = "אפליקציות מובייל", TeacherId = teacher1.Id };
+        var course2 = new Course { Title = "מבני נתונים ואלגוריתמים", Credits = 4, Description = "תיאורטיים ומעשיים יסודות", TeacherId = teacher1.Id };
+        var course3 = new Course { Title = "חדו\"א א' לתלמידי מדעי המחשב", Credits = 4, Description = "חשבון אינפיניטסימלי", TeacherId = teacher2.Id };
+        var course4 = new Course { Title = "מכניקה קלאסית וחשמל", Credits = 3, Description = "פיזיקה ומעבדות מעשית", TeacherId = teacher3.Id };
+
+        await _database.InsertAsync(course1);
+        await _database.InsertAsync(course2);
+        await _database.InsertAsync(course3);
+        await _database.InsertAsync(course4);
+
+        var students = new List<Student>
+{
+    new() { FirstName = "נועם", LastName = "אברהם", Email = "noam@students.org", GradeLevel = 11, BirthDate = new DateTime(2009, 3, 15) },
+    new() { FirstName = "מאיה", LastName = "שלום", Email = "maya@students.org", GradeLevel = 11, BirthDate = new DateTime(2009, 7, 22) },
+    new() { FirstName = "יונתן", LastName = "מזרחי", Email = "yonatan@students.org", GradeLevel = 12, BirthDate = new DateTime(2008, 1, 10) },
+    new() { FirstName = "תמר", LastName = "גבאי", Email = "tamar@students.org", GradeLevel = 12, BirthDate = new DateTime(2008, 11, 5) },
+    new() { FirstName = "אורי", LastName = "אלון", Email = "ori@students.org", GradeLevel = 10, BirthDate = new DateTime(2010, 5, 30) },
+    new() { FirstName = "רוני", LastName = "פרץ", Email = "roni@students.org", GradeLevel = 10, BirthDate = new DateTime(2010, 9, 18) }
+};
+
+        foreach (var s in students) await _database.InsertAsync(s);
+
+        var enrollments = new List<Enrollment>
+{
+    new() { StudentId = students[0].Id, CourseId = course1.Id, Grade = 95, IsPaid = true },
+    new() { StudentId = students[0].Id, CourseId = course2.Id, Grade = 88, IsPaid = true },
+    new() { StudentId = students[1].Id, CourseId = course1.Id, Grade = 92, IsPaid = true },
+    new() { StudentId = students[1].Id, CourseId = course3.Id, Grade = 85, IsPaid = true },
+    new() { StudentId = students[2].Id, CourseId = course1.Id, Grade = 78, IsPaid = true },
+    new() { StudentId = students[2].Id, CourseId = course4.Id, Grade = 91, IsPaid = false },
+    new() { StudentId = students[3].Id, CourseId = course2.Id, Grade = 97, IsPaid = true },
+    new() { StudentId = students[3].Id, CourseId = course3.Id, Grade = 94, IsPaid = true },
+    new() { StudentId = students[4].Id, CourseId = course4.Id, Grade = 82, IsPaid = true },
+    new() { StudentId = students[5].Id, CourseId = course1.Id, Grade = 89, IsPaid = true }
+};
+
+        foreach (var e in enrollments) await _database.InsertAsync(e);
     }
 
     // ==========================================
@@ -78,31 +130,28 @@ public class DatabaseService : IDatabaseService
 
     public async Task<List<Teacher>> GetTeachersAsync()
     {
-        // 💡 Read: כיצד שולפים את כל המורים מהטבלה, ממוינים לפי FullName, באופן אסינכרוני?
-        return await Task.FromResult(new List<Teacher>());
+        await InitDBAsync();
+        return await _database!.Table<Teacher>().OrderBy(t => t.FullName).ToListAsync();
     }
 
     public async Task<Teacher?> GetTeacherByIdAsync(int id, bool includeCourses = false)
     {
-        // 💡 Read By Id:
-        // בשלב 2: שליפת מורה יחיד לפי Id.
-        // בשלב 3: כאשר includeCourses == true, באיזו מתודת הרחבה נשתמש לטעינת המורה יחד עם קורסיו (1:N)?
-        return await Task.FromResult<Teacher?>(null);
+        await InitDBAsync();
+        return await _database!.Table<Teacher>().FirstOrDefaultAsync(t=> t.Id == id);
     }
 
     public async Task<int> SaveTeacherAsync(Teacher teacher)
     {
-        // 💡 Create / Update (Upsert):
-        // כיצד מבדילים בין מורה חדש למורה קיים לפי ה-PrimaryKey שלו, ואיזו מתודה מפעילים בכל מקרה?
-        return await Task.FromResult(0);
+        await InitDBAsync();
+        if (teacher.Id != 0)
+            return await _database!.UpdateAsync(teacher);
+        return await _database!.InsertAsync(teacher);
     }
 
     public async Task<int> DeleteTeacherAsync(Teacher teacher)
     {
-        // 💡 Delete:
-        // בשלב 2: מחיקת המורה מהטבלה.
-        // בשלב 3: כיצד מונעים רשומות יתומות (Orphan Records) של קורסים שהיו משויכים למורה?
-        return await Task.FromResult(0);
+        await InitDBAsync();
+        return await _database!.DeleteAsync(teacher);
     }
 
     // ==========================================
@@ -111,27 +160,28 @@ public class DatabaseService : IDatabaseService
 
     public async Task<List<Course>> GetCoursesAsync(bool includeRelations = false)
     {
-        // 💡 שלב 2: שליפת כל הקורסים ממוינים לפי Title.
-        // 💡 שלב 3: כאשר includeRelations == true, טעינת הקורסים יחד עם המורה והתלמידים המקושרים.
-        return await Task.FromResult(new List<Course>());
+        await InitDBAsync();
+        return await _database!.Table<Course>().OrderBy(c => c.Title).ToListAsync();
     }
 
     public async Task<Course?> GetCourseByIdAsync(int id, bool includeRelations = true)
     {
-        // 💡 שליפת קורס בודד לפי Id (עם או ללא קשרי גומלין).
-        return await Task.FromResult<Course?>(null);
+        await InitDBAsync();
+        return await _database!.Table<Course>().FirstOrDefaultAsync(c => c.Id == 0);
     }
 
     public async Task<int> SaveCourseAsync(Course course)
     {
-        // 💡 שמירת קורס חדש או עדכון קורס קיים (Upsert).
-        return await Task.FromResult(0);
+        await InitDBAsync();
+        if (course.Id != 0)
+            return await _database!.UpdateAsync(course);
+        return await _database!.InsertAsync(course);
     }
 
     public async Task<int> DeleteCourseAsync(Course course)
     {
-        // 💡 מחיקת קורס (ובשלב 3 — ניקוי רשומות ה-Enrollment המקושרות אליו).
-        return await Task.FromResult(0);
+        await InitDBAsync();
+        return await _database!.DeleteAsync(course);
     }
 
     // ==========================================
@@ -140,33 +190,35 @@ public class DatabaseService : IDatabaseService
 
     public async Task<List<Student>> GetStudentsAsync(int skip = 0, int take = 20)
     {
-        // 💡 שלב 2: שליפת תלמידים ממוינים לפי שם משפחה ושם פרטי.
-        // 💡 שלב 4 (דפדוף / Pagination): הוספת Skip ו-Take לאחר המיון (מדוע המיון חייב לבוא לפני Skip?).
-        return await Task.FromResult(new List<Student>());
+        await InitDBAsync();
+        return await _database!.Table<Student>().OrderBy(s => s.LastName).ThenBy(s => s.LastName).ToListAsync();
     }
 
     public async Task<int> GetStudentsCountAsync()
     {
-        // 💡 ספירה (COUNT): באיזו מתודה אסינכרונית סופרים את סך כל התלמידים בטבלה?
-        return await Task.FromResult(0);
+        await InitDBAsync();
+        return await _database!.Table<Student>().CountAsync();
     }
 
     public async Task<Student?> GetStudentByIdAsync(int id, bool includeCourses = false)
     {
-        // 💡 שליפת תלמיד לפי Id (ועם קורסיו כאשר includeCourses == true).
-        return await Task.FromResult<Student?>(null);
+        await InitDBAsync();
+        return await _database!.Table<Student>().FirstOrDefaultAsync(s => s.Id == id);
     }
 
     public async Task<int> SaveStudentAsync(Student student)
     {
-        // 💡 שמירת תלמיד חדש או עדכון תלמיד קיים (Upsert).
-        return await Task.FromResult(0);
+        await InitDBAsync();
+        if (student.Id != 0)
+            return await _database!.UpdateAsync(student);
+        return await _database!.InsertAsync(student);
+
     }
 
     public async Task<int> DeleteStudentAsync(Student student)
     {
-        // 💡 מחיקת תלמיד (ובשלב 3 — מחיקת רישומיו כדי למנוע רשומות יתומות).
-        return await Task.FromResult(0);
+        await InitDBAsync();
+        return await _database!.DeleteAsync(student);
     }
 
     // ==========================================
