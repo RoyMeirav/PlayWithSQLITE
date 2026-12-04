@@ -137,7 +137,18 @@ public class DatabaseService : IDatabaseService
     public async Task<Teacher?> GetTeacherByIdAsync(int id, bool includeCourses = false)
     {
         await InitDBAsync();
-        return await _database!.Table<Teacher>().FirstOrDefaultAsync(t=> t.Id == id);
+        if (includeCourses)
+        {
+            try
+            {
+                return await _database!.GetWithChildrenAsync<Teacher>(id);
+            }
+            catch (InvalidOperationException)
+            {
+                return null;
+            }
+        }
+        return await _database!.Table<Teacher>().FirstOrDefaultAsync(t => t.Id == id);
     }
 
     public async Task<int> SaveTeacherAsync(Teacher teacher)
@@ -151,6 +162,11 @@ public class DatabaseService : IDatabaseService
     public async Task<int> DeleteTeacherAsync(Teacher teacher)
     {
         await InitDBAsync();
+        var courses = await _database!.Table<Course>().Where(c => c.TeacherId == teacher.Id).ToListAsync();
+        foreach (var course in courses)
+        {
+            await _database!.DeleteAsync(course);
+        }
         return await _database!.DeleteAsync(teacher);
     }
 
@@ -161,13 +177,29 @@ public class DatabaseService : IDatabaseService
     public async Task<List<Course>> GetCoursesAsync(bool includeRelations = false)
     {
         await InitDBAsync();
+        if (includeRelations)
+        {
+            var courses = await _database!.GetAllWithChildrenAsync<Course>();
+            return courses.OrderBy(c => c.Title).ToList();
+        }
         return await _database!.Table<Course>().OrderBy(c => c.Title).ToListAsync();
     }
 
     public async Task<Course?> GetCourseByIdAsync(int id, bool includeRelations = true)
     {
         await InitDBAsync();
-        return await _database!.Table<Course>().FirstOrDefaultAsync(c => c.Id == 0);
+        if (includeRelations)
+        {
+            try
+            {
+                return await _database!.GetWithChildrenAsync<Course>(id);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+        return await _database!.Table<Course>().FirstOrDefaultAsync(c => c.Id == id);
     }
 
     public async Task<int> SaveCourseAsync(Course course)
@@ -181,7 +213,12 @@ public class DatabaseService : IDatabaseService
     public async Task<int> DeleteCourseAsync(Course course)
     {
         await InitDBAsync();
-        return await _database!.DeleteAsync(course);
+        var enrollments=await _database!.Table<Enrollment>().Where(e => e.CourseId==course.Id).ToListAsync();
+        foreach (var enrollment in enrollments)
+        {
+            await _database.DeleteAsync(enrollment);
+        }
+        return await _database.DeleteAsync(course);
     }
 
     // ==========================================
@@ -191,7 +228,10 @@ public class DatabaseService : IDatabaseService
     public async Task<List<Student>> GetStudentsAsync(int skip = 0, int take = 20)
     {
         await InitDBAsync();
-        return await _database!.Table<Student>().OrderBy(s => s.LastName).ThenBy(s => s.LastName).ToListAsync();
+        return await _database!.Table<Student>().OrderBy(s => s.LastName).ThenBy(s => s.LastName)
+             .Skip(skip)
+             .Take(take)
+             .ToListAsync();
     }
 
     public async Task<int> GetStudentsCountAsync()
@@ -203,6 +243,17 @@ public class DatabaseService : IDatabaseService
     public async Task<Student?> GetStudentByIdAsync(int id, bool includeCourses = false)
     {
         await InitDBAsync();
+        if (includeCourses)
+        {
+            try
+            {
+                return await _database!.GetWithChildrenAsync<Student>(id);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
         return await _database!.Table<Student>().FirstOrDefaultAsync(s => s.Id == id);
     }
 
@@ -218,6 +269,11 @@ public class DatabaseService : IDatabaseService
     public async Task<int> DeleteStudentAsync(Student student)
     {
         await InitDBAsync();
+        var enrollments = await _database!.Table<Enrollment>().Where(e => e.StudentId == student.Id).ToListAsync();
+        foreach(var enrollment in enrollments)
+        {
+            await _database.DeleteAsync(enrollment);
+        }
         return await _database!.DeleteAsync(student);
     }
 
@@ -227,27 +283,51 @@ public class DatabaseService : IDatabaseService
 
     public async Task<List<Enrollment>> GetEnrollmentsAsync()
     {
-        // 💡 שליפת כל הרישומים כולל ישויות הניווט (Student ו-Course).
-        return await Task.FromResult(new List<Enrollment>());
+        await InitDBAsync();
+        return await _database!.GetAllWithChildrenAsync<Enrollment>();
     }
 
     public async Task<int> EnrollStudentAsync(int studentId, int courseId, double? grade = null)
     {
-        // 💡 רישום תלמיד לקורס (טבלת גישור M:N):
-        // כיצד בודקים קודם אם התלמיד כבר רשום לאותו קורס (כדי לעדכן ציון במקום ליצור כפילות)?
-        return await Task.FromResult(0);
+        await InitDBAsync();
+        var existing = await _database!.Table<Enrollment>().FirstOrDefaultAsync(e => e.StudentId==studentId && e.CourseId==courseId);
+        if (existing!=null)
+        {
+            existing.Grade = grade;
+            return await _database!.UpdateAsync(existing);
+        }
+        var enrollment = new Enrollment
+        {
+            StudentId = studentId,
+            CourseId = courseId,
+            Grade = grade,
+            EnrollmentDate = DateTime.Now,
+            IsPaid = true
+        };
+        return await _database!.InsertAsync(enrollment);
     }
 
     public async Task<int> UpdateEnrollmentGradeAsync(int enrollmentId, double grade)
     {
-        // 💡 עדכון ציון של רישום קיים לפי enrollmentId.
-        return await Task.FromResult(0);
+        await InitDBAsync();
+        var enrollment = await _database!.Table<Enrollment>().FirstOrDefaultAsync(e => e.Id == enrollmentId);
+        if (enrollment == null)
+        {
+            return 0;
+        }
+        enrollment.Grade = grade;
+        return await _database!.UpdateAsync(enrollment);
     }
 
     public async Task<int> RemoveEnrollmentAsync(int studentId, int courseId)
     {
-        // 💡 הסרת רישום של תלמיד מקורס מסוים.
-        return await Task.FromResult(0);
+        await InitDBAsync();
+        var enrollment = await _database!.Table<Enrollment>().FirstOrDefaultAsync(e => e.StudentId == studentId && e.CourseId == courseId);
+        if (enrollment == null)
+        {
+            return 0;
+        }
+        return await _database!.DeleteAsync(enrollment);
     }
 
     // ==========================================
@@ -256,32 +336,74 @@ public class DatabaseService : IDatabaseService
 
     public async Task<List<CourseGradeSummary>> GetCourseGradeSummariesAsync()
     {
-        // 💡 פירוק שאילתת דוח קורסים (ראו מדריך 04):
-        // 1. איזה JOIN מבטיח שגם קורס ללא תלמידים יופיע בדוח?
-        // 2. מדוע סופרים COUNT(e.Id) ולא COUNT(*)?
-        // 3. לפי אילו עמודות מקבצים ב-GROUP BY, ואיך ממפים את התוצאה ל-DTO בעזרת QueryAsync?
-        return await Task.FromResult(new List<CourseGradeSummary>());
+        await InitDBAsync();
+
+        var query = @"
+            SELECT
+                c.Id AS CourseId,
+                c.Title AS CourseTitle,
+                IFNULL(t.FullName, 'לא הוקצה מורה') AS TeacherName,
+                COUNT(e.Id) AS StudentCount,
+                IFNULL(AVG(e.Grade), 0.0) AS AverageGrade,
+                IFNULL(MAX(e.Grade), 0.0) AS MaxGrade,
+                IFNULL(MIN(e.Grade), 0.0) AS MinGrade
+            FROM Courses c
+            LEFT JOIN Teachers t ON c.TeacherId = t.Id
+            LEFT JOIN Enrollments e ON c.Id = e.CourseId
+            GROUP BY c.Id, c.Title, t.FullName
+            ORDER BY c.Title;";
+
+        return await _database!.QueryAsync<CourseGradeSummary>(query);
     }
 
     public async Task<List<StudentTranscriptItem>> GetStudentTranscriptAsync(int studentId)
     {
-        // 💡 גיליון ציונים אישי (חיבור 4 טבלאות):
-        // חברו בין Enrollments, Students, Courses ו-Teachers (שימו לב מתי INNER JOIN ומתי LEFT JOIN),
-        // וסננו לפי studentId באמצעות פרמטר בטוח (?) נגד SQL Injection.
-        return await Task.FromResult(new List<StudentTranscriptItem>());
+        await InitDBAsync();
+
+        var query = @"
+            SELECT
+                s.Id AS StudentId,
+                (s.FirstName || ' ' || s.LastName) AS StudentName,
+                c.Title AS CourseTitle,
+                c.Credits AS Credits,
+                IFNULL(t.FullName, 'teacher not associated') AS TeacherName,
+                e.Grade AS Grade,
+                e.IsPaid AS IsPaid
+            FROM Enrollments e
+            INNER JOIN Students s ON e.StudentId = s.Id
+            INNER JOIN Courses c ON e.CourseId = c.Id
+            LEFT JOIN Teachers t ON c.TeacherId = t.Id
+            WHERE e.StudentId = ?
+            ORDER BY c.Title;";
+
+        return await _database!.QueryAsync<StudentTranscriptItem>(query, studentId);
     }
 
     public async Task<List<GradeLevelCount>> GetStudentDistributionByGradeLevelAsync()
     {
-        // 💡 התפלגות שכבות (GROUP BY + COUNT):
-        // קבצו את טבלת Students לפי GradeLevel וספרו כמה תלמידים יש בכל שכבה.
-        return await Task.FromResult(new List<GradeLevelCount>());
+        await InitDBAsync();
+
+        var query = @"
+            SELECT
+                GradeLevel,
+                COUNT(Id) AS StudentCount
+            FROM Students
+            GROUP BY GradeLevel
+            ORDER BY GradeLevel;";
+
+        return await _database!.QueryAsync<GradeLevelCount>(query);
     }
 
     public async Task<int> GetTotalCreditsForStudentAsync(int studentId)
     {
-        // 💡 חישוב סכום סקלרי (INNER JOIN + SUM + ExecuteScalarAsync):
-        // חברו בין Enrollments ל-Courses, סננו לפי studentId, וחשבו את סכום ה-Credits (עם IFNULL למקרה של 0 קורסים).
-        return await Task.FromResult(0);
+        await InitDBAsync();
+
+        var query = @"
+        SELECT IFNULL(SUM(c.Credits), 0)
+        FROM Enrollments e
+        INNER JOIN Courses c ON e.CourseId = c.Id
+        WHERE e.StudentId = ?;";
+
+        return await _database!.ExecuteScalarAsync<int>(query, studentId);
     }
 }
